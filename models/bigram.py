@@ -95,7 +95,7 @@ class Head(nn.Module):
         k = self.key(x)
         q = self.query(x)
 
-        wei = q @ k.transpose(-2,-1) * C**-0.5
+        wei = q @ k.transpose(-2,-1) * k.shape[-1]**-0.5
         wei = wei.masked_fill(self.tril[:T,:T] == 0, float('-inf'))
         wei = F.softmax(wei, dim=-1)
         wei = self.dropout(wei)
@@ -147,7 +147,7 @@ class Block(nn.Module):
         x = x + self.sa(self.ln1(x))
         x = x + self.ffwd(self.ln2(x))
         return x
-class BigramLanguageModel(nn.Module):
+class GPT(nn.Module):
 
     def __init__(self):
         super().__init__()
@@ -193,13 +193,13 @@ class BigramLanguageModel(nn.Module):
             idx_next = torch.multinomial(probs, num_samples=1)
             idx = torch.cat((idx, idx_next), dim=1)
         return idx
-model = BigramLanguageModel()
+model = GPT()
 m = model.to(device)
 logits, loss = m(xb, yb)
 
 
 
-optimizer = torch.optim.AdamW(m.parameters(), lr=1e-3)
+optimizer = torch.optim.AdamW(m.parameters(), lr=learning_rate)
 
 for iter in range(max_iters):
 
@@ -216,6 +216,22 @@ for iter in range(max_iters):
     optimizer.step()
 
 
+import os
+
+os.makedirs('checkpoints', exist_ok=True)
+
+torch.save({
+    'model' : m.state_dict,
+    'config' : dict(vocab_size=vocab_size,
+                    block_size=block_size,
+                    n_layer=n_layer,
+                    n_head=n_head,
+                    n_embd=n_embd,
+                    dropout=dropout),
+    'stoi' : stoi,
+    'itos' : itos,
+    'iter' : max_iters,},
+    'checkpoints/gpt.pt')
 
 context = torch.zeros((1,1), dtype=torch.long, device=device)
 print(decode(m.generate(context, max_new_tokens=500)[0].tolist()))
