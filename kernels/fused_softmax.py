@@ -1,8 +1,9 @@
 import torch
 import triton
 import triton.language as tl
+
 @triton.jit
-def softmax_kernel(x_ptr, y_ptr, BLOCK_SIZE: tl.constexpr, n_cols):
+def softmax(x_ptr, y_ptr, BLOCK_SIZE: tl.constexpr, n_cols):
 
     pid = tl.program_id(axis=0)
     row_ptr = x_ptr + pid * BLOCK_SIZE
