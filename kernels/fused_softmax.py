@@ -1,0 +1,32 @@
+import torch
+import triton
+
+@triton.jit
+def softmax_kernel(x_ptr, y_ptr, BLOCK_SIZE: tl.constexpr, n_cols):
+
+    pid = tl.program_id(axis=0)
+    row_ptr = x_ptr + pid * BLOCK_SIZE
+
+    col_offset = tl.arange(0, BLOCK_SIZE)
+
+    input_ptrs = row_pts + col_offset
+
+    mask = col_offset < n_cols
+
+    row = tl.load(input_ptrs, mask=mask, other=float('-inf'))
+
+    row_minus_max = row - tl.max(row, axis=0)
+
+    numerator = tl.exp(row_minus_max)
+    denominator = tl.sum(numerator, axis=0)
+
+    softmax = numerator / denominator
+
+    output_ptr_start = y_ptr + pid * BLOCK_SIZE
+    tl.store(output_ptr_start + col_offset, softmax, mask=mask)
+
+
+x = torch.randn(1000, 250, device='cuda')
+assert torch.allclose(softmax(x), torch.softmax(x, dim=-1), atol=1e-6)
+
+
