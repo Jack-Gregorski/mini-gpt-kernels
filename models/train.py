@@ -67,7 +67,7 @@ if __name__ == "__main__":
             losses = torch.zeros(eval_iters)
             for k in range(eval_iters):
                 X, Y = get_batch(split)
-                logits, loss = model(X, Y)
+                logits, loss, new_caches = model(X, Y)
                 losses[k] = loss.item()
             out[split] = losses.mean()
         model.train()
@@ -92,7 +92,7 @@ if __name__ == "__main__":
             print(f"step {iter}: train loss {losses['train']:.4f}, val loss {losses['val']:.4f}")
         xb, yb = get_batch('train')
 
-        logits, loss = model(xb,yb)
+        logits, loss, new_caches = model(xb,yb)
 
         optimizer.zero_grad(set_to_none=True)
 

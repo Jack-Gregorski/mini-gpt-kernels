@@ -37,7 +37,7 @@ class CausalSelfAttention(nn.Module):
         self.resid_dropout = nn.Dropout(config.dropout)
         self.register_buffer("mask", torch.tril(torch.ones(config.block_size, config.block_size).view(1,1,config.block_size, config.block_size)))
 
-    def forward(self, x):
+    def forward(self, x, cache=None):
         B, T, C = x.shape
 
         q, k, v = self.c_attn(x).split(C,dim=2)
@@ -46,15 +46,22 @@ class CausalSelfAttention(nn.Module):
         k = k.view(B, T, self.n_head, C // self.n_head).transpose(1,2)
         v = v.view(B, T, self.n_head, C // self.n_head).transpose(1,2)
 
+        past = 0
+        if cache is not None:
+            k_old, v_old = cache
+            past = k_old.shape[2]
+            k = torch.cat((k_old, k), dim=2)
+            v = torch.cat((v_old, v), dim=2)
+
         attn = (q @ k.transpose(-2,-1)) * k.shape[-1]**-0.5
-        attn = attn.masked_fill(self.mask[:,:,:T,:T] == 0, float('-inf'))
+        attn = attn.masked_fill(self.mask[:,:,past:past+T,:past+T] == 0, float('-inf'))
         attn = F.softmax(attn, dim=-1)
         attn = self.attn_dropout(attn)
 
         y = attn @ v
         y = y.transpose(1,2).contiguous().view(B,T,C)
 
-        return self.resid_dropout(self.proj(y))
+        return self.resid_dropout(self.proj(y)), (k,v)
 
 
 
@@ -82,10 +89,11 @@ class Block(nn.Module):
         self.ln1 = nn.LayerNorm(config.n_embd)
         self.ln2 = nn.LayerNorm(config.n_embd)
 
-    def forward(self, x):
-        x = x + self.sa(self.ln1(x))
+    def forward(self, x, cache=None):
+        attn_out, new_cache = self.sa(self.ln1(x), cache=cache)
+        x = x + attn_out
         x = x + self.ffwd(self.ln2(x))
-        return x
+        return x, new_cache
 class GPT(nn.Module):
 
     def __init__(self,config):
@@ -98,14 +106,28 @@ class GPT(nn.Module):
         self.ln_f = nn.LayerNorm(config.n_embd)
         self.lm_head = nn.Linear(config.n_embd, config.vocab_size)
 
-    def forward(self, idx, targets=None):
+    def forward(self, idx, targets=None, caches=None):
 
         B, T = idx.shape
 
+        past = 0
+        if caches is not None:
+            past = caches[0][0].shape[2]
+
+
         tok_emb = self.token_embedding_table(idx)
-        pos_emb = self.position_embedding_table(torch.arange(T, device=idx.device))
+        pos_emb = self.position_embedding_table(torch.arange(past, past+T, device=idx.device))
         x = tok_emb + pos_emb
-        x = self.blocks(x)
+        new_caches = []
+        for i, block in enumerate(self.blocks):
+            cache = None
+            if caches is not None:
+                cache = caches[i]
+                x, new_cache = block(x, cache=cache)
+                new_caches.append(new_cache)
+            else:
+                x, new_cache = block(x)
+                new_caches.append(new_cache)
         x = self.ln_f(x)
         logits = self.lm_head(x)
 
@@ -120,15 +142,29 @@ class GPT(nn.Module):
 
             loss = F.cross_entropy(logits, targets)
 
-        return logits, loss
+        return logits, loss, new_caches
 
+    @torch.no_grad()
     def generate(self, idx, max_new_tokens):
+        logits, _, caches = self(idx)
         for _ in range(max_new_tokens):
 
+            probs = F.softmax(logits[: , -1, :], dim=-1)
+            idx_next = torch.multinomial(probs, num_samples=1)
+            idx = torch.cat((idx, idx_next), dim=1)
+
+            if idx.shape[1] > self.config.block_size:
+                break
+            logits, _, new_caches = self(idx_next, caches=caches)
+        return idx
+    @torch.no_grad()
+    def generate_no_cache(self, idx, max_new_tokens):
+        for _ in range(max_new_tokens):
             idx_cond = idx[:, -self.config.block_size:]
-            logits, loss = self(idx_cond)
-            logits = logits[:, -1, :]
-            probs = F.softmax(logits, dim=-1)
+            logits, _, _ = self(idx_cond)
+            probs = F.softmax(logits[:, -1, :], dim=-1)
             idx_next = torch.multinomial(probs, num_samples=1)
             idx = torch.cat((idx, idx_next), dim=1)
         return idx
+
+
