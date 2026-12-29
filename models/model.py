@@ -155,7 +155,7 @@ class GPT(nn.Module):
 
             if idx.shape[1] > self.config.block_size:
                 break
-            logits, _, new_caches = self(idx_next, caches=caches)
+            logits, _, caches = self(idx_next, caches=caches)
         return idx
     @torch.no_grad()
     def generate_no_cache(self, idx, max_new_tokens):
