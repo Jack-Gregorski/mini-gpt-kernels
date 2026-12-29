@@ -17,6 +17,11 @@ with torch.no_grad():
 assert torch.allclose(full, torch.cat(steps, dim=1), atol=1e-4)
 
 
+start = torch.zeros((1, 1), dtype=torch.long, device=device)
+torch.manual_seed(0); a = model.generate(start, 100)
+torch.manual_seed(0); b = model.generate_no_cache(start, 100)
+assert torch.equal(a, b)
+
 import time
 model.eval()
 start = torch.zeros((64, 1), dtype=torch.long, device=device)

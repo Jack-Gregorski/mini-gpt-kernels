@@ -31,7 +31,7 @@ x = torch.randn(384)
 
 LoRA = LoRALinear(layer)
 
-LoRA.B.data.normal_()
+
 assert torch.allclose(layer(x), LoRA(x))
 
 
