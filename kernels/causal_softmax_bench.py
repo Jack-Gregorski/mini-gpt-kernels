@@ -16,7 +16,7 @@ for t in T:
 
     ref_fn = lambda x : torch.softmax(x.masked_fill(mask, float('-inf')), dim=-1)
 
-    name, err, ms, mem = bench('Causal Softmax Test', causal_softmax, ref_fn, make_x)
+    name, err, ms, mem = bench('Causal Softmax Test', ref_fn,causal_softmax, make_x)
 
     rows.append({
         'T': t,
