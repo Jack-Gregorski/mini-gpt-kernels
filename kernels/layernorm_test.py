@@ -7,17 +7,12 @@ import os
 
 from bench import bench
 
-C = 384
-
-
-
-
 shapes = [(2,3,5),(8,256,384),(64,256,384),(64,256,512),(64,1024,384)]
 
 rows = []
 for B,T,C in shapes:
 
-    input_fn = lambda: torch.randn(2,6,C, device='cuda') + 5
+    input_fn = lambda: torch.randn(B,T,C, device='cuda') + 5
 
     gamma = torch.randn(C, device='cuda')
 
@@ -29,6 +24,8 @@ for B,T,C in shapes:
     name, err, ms, mem = bench("Layer Norm Test", ref_fn, test_fn, input_fn)
 
     rows.append({
+        'B': B,
+        'T': T,
         'C': C,
         'torch_ms': ms['torch'],
         'triton_ms': ms['triton'],
