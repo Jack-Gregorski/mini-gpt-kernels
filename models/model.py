@@ -1,3 +1,9 @@
+import sys
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parent.parent / "kernels"))
+from softmax_attn import causal_softmax
+from layernorm import layerNorm
 import torch
 import torch.nn as nn
 from torch.nn import functional as F
@@ -11,6 +17,7 @@ class GPTConfig:
     n_head: int = 6
     n_embd: int = 384
     dropout: float = 0.2
+    use_triton: bool = False
 
     @property
     def head_size(self):
@@ -36,8 +43,11 @@ class CausalSelfAttention(nn.Module):
         self.attn_dropout = nn.Dropout(config.dropout)
         self.resid_dropout = nn.Dropout(config.dropout)
         self.register_buffer("mask", torch.tril(torch.ones(config.block_size, config.block_size).view(1,1,config.block_size, config.block_size)))
-
+        self.use_triton = config.use_triton
     def forward(self, x, cache=None):
+
+        if self.use_triton and torch.is_grad_enabled():
+            raise RuntimeError("Triton kernels are forward only: use torch.no_grad()")
         B, T, C = x.shape
 
         q, k, v = self.c_attn(x).split(C,dim=2)
@@ -54,8 +64,12 @@ class CausalSelfAttention(nn.Module):
             v = torch.cat((v_old, v), dim=2)
 
         attn = (q @ k.transpose(-2,-1)) * k.shape[-1]**-0.5
-        attn = attn.masked_fill(self.mask[:,:,past:past+T,:past+T] == 0, float('-inf'))
-        attn = F.softmax(attn, dim=-1)
+
+        if self.use_triton and cache is None:
+            attn = causal_softmax(attn)
+        else:
+            attn = attn.masked_fill(self.mask[:,:,past:past+T,:past+T] == 0, float('-inf'))
+            attn = F.softmax(attn, dim=-1)
         attn = self.attn_dropout(attn)
 
         y = attn @ v
@@ -63,6 +77,13 @@ class CausalSelfAttention(nn.Module):
 
         return self.resid_dropout(self.proj(y)), (k,v)
 
+
+def apply_ln(ln, x, use_triton):
+
+    if use_triton:
+        return layerNorm(x, ln.weight, ln.bias)
+    else:
+        return ln(x)
 
 
 class FeedForward(nn.Module):
@@ -84,15 +105,16 @@ class FeedForward(nn.Module):
 class Block(nn.Module):
     def __init__(self,config, ):
         super().__init__()
+        self.use_triton = config.use_triton
         self.sa = CausalSelfAttention(config)
         self.ffwd = FeedForward(config)
         self.ln1 = nn.LayerNorm(config.n_embd)
         self.ln2 = nn.LayerNorm(config.n_embd)
 
     def forward(self, x, cache=None):
-        attn_out, new_cache = self.sa(self.ln1(x), cache=cache)
+        attn_out, new_cache = self.sa(apply_ln(self.ln1, x, self.use_triton), cache=cache)
         x = x + attn_out
-        x = x + self.ffwd(self.ln2(x))
+        x = x + self.ffwd(apply_ln(self.ln2, x, self.use_triton))
         return x, new_cache
 class GPT(nn.Module):
 
@@ -128,7 +150,7 @@ class GPT(nn.Module):
             else:
                 x, new_cache = block(x)
                 new_caches.append(new_cache)
-        x = self.ln_f(x)
+        x = apply_ln(self.ln_f, x, self.config.use_triton)
         logits = self.lm_head(x)
 
 
